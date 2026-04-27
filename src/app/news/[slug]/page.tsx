@@ -1,21 +1,53 @@
-"use client";
-
-import { useState, useEffect } from "react";
-import { useParams } from "next/navigation";
+import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Clock, Tag } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
-import type { Article } from "@/lib/queries/articles";
+import { createClient } from "@/lib/supabase/server";
+import type { Metadata } from "next";
+
+type Props = {
+  params: Promise<{ slug: string }>;
+};
+
+async function getArticle(slug: string) {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("articles")
+    .select("*")
+    .eq("slug", slug)
+    .single();
+  return data;
+}
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { slug } = await params;
+  const article = await getArticle(slug);
+
+  if (!article) {
+    return { title: "Article not found — LatestEV" };
+  }
+
+  return {
+    title: `${article.title} — LatestEV`,
+    description: article.summary || `Read about ${article.title} on LatestEV.`,
+    openGraph: {
+      title: article.title,
+      description: article.summary || undefined,
+      images: article.ai_image_url || article.image_url
+        ? [{ url: article.ai_image_url || article.image_url }]
+        : undefined,
+    },
+  };
+}
 
 function stripHtmlTags(text: string): string {
   return text
-    .replace(/<[^>]*>/g, "")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .replace(/&nbsp;/g, " ")
+    .replace(/<[^>]*>/g, "")
     .trim();
 }
 
@@ -34,49 +66,11 @@ function formatReadingTime(content: string | null): string {
   return `${mins} min read`;
 }
 
-export default function ArticlePage() {
-  const params = useParams();
-  const slug = params.slug as string;
-  const [article, setArticle] = useState<Article | null>(null);
-  const [loading, setLoading] = useState(true);
+export default async function ArticlePage({ params }: Props) {
+  const { slug } = await params;
+  const article = await getArticle(slug);
 
-  useEffect(() => {
-    async function fetchArticle() {
-      const supabase = createClient();
-      const { data } = await supabase
-        .from("articles")
-        .select("*")
-        .eq("slug", slug)
-        .single();
-      setArticle(data as Article | null);
-      setLoading(false);
-    }
-    if (slug) fetchArticle();
-  }, [slug]);
-
-  if (loading) {
-    return (
-      <div className="max-w-3xl mx-auto px-6 py-20 text-center">
-        <div className="inline-block w-6 h-6 border-2 border-green-600 border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
-
-  if (!article) {
-    return (
-      <div className="max-w-3xl mx-auto px-6 py-20 text-center">
-        <h1 className="text-2xl font-bold text-slate-900 mb-4">
-          Article not found
-        </h1>
-        <Link
-          href="/news"
-          className="text-sm font-medium text-green-600 hover:text-green-700"
-        >
-          Back to News
-        </Link>
-      </div>
-    );
-  }
+  if (!article) notFound();
 
   const displayImage = article.ai_image_url || article.image_url;
 
@@ -137,7 +131,7 @@ export default function ArticlePage() {
         <div className="prose prose-slate max-w-none">
           {stripHtmlTags(article.content)
             .split("\n\n")
-            .map((paragraph, i) => {
+            .map((paragraph: string, i: number) => {
               const trimmed = paragraph.trim();
               if (!trimmed || trimmed.length < 5) return null;
               return (
